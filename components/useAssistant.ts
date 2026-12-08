@@ -22,7 +22,7 @@ export type Msg = { id: number; from: "user" | "bot"; text: string; result?: Res
 
 // ---- 브라우저 음성 인식 형(표준 lib에 없어서 필요한 만큼만 적는다) ----
 type RecAlt = { transcript: string };
-type RecEvent = { resultIndex: number; results: ArrayLike<ArrayLike<RecAlt>> };
+type RecEvent = { resultIndex: number; results: ArrayLike<ArrayLike<RecAlt> & { isFinal?: boolean }> };
 type Rec = {
   lang: string;
   continuous: boolean;
@@ -31,10 +31,34 @@ type Rec = {
   onresult: ((e: RecEvent) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onsoundstart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
   start: () => void;
   abort: () => void;
 };
 type RecCtor = new () => Rec;
+
+/** 브라우저 음성 인식 오류 → 무엇을 확인할지 한국어로 */
+function micErrorText(code: string): string {
+  switch (code) {
+    case "aborted":
+      return "";
+    case "not-allowed":
+    case "service-not-allowed":
+      return "마이크 권한이 꺼져 있습니다 — 주소창 왼쪽 자물쇠 → 사이트 설정에서 마이크를 '허용'으로 바꾸고 새로 고쳐 주세요.";
+    case "no-speech":
+      return "말소리를 듣지 못했습니다 — 마이크가 켜진 뒤(‘말씀해 주세요’가 보일 때) 다시 말씀해 주세요. 계속 그러면 입력 장치를 확인해 주세요.";
+    case "audio-capture":
+      return "마이크 장치를 찾지 못했습니다 — 마이크가 꽂혀 있는지, 다른 앱(회의 앱 등)이 마이크를 쓰고 있지 않은지 확인해 주세요.";
+    case "network":
+      return "음성 인식 서버에 연결하지 못했습니다(network) — Chrome은 말소리를 구글 서버에서 글로 바꿉니다. 회사 · 학교 망이 막았을 수 있으니 휴대폰 핫스팟으로 다시 해 주세요.";
+    case "language-not-supported":
+      return "이 브라우저는 한국어 음성 인식을 지원하지 않습니다 — Chrome · Edge 최신판으로 열어 주세요.";
+    default:
+      return `음성 인식이 멈췄습니다(${code}) — 다시 눌러 주세요. 글자로도 물을 수 있습니다.`;
+  }
+}
 
 function getRecCtor(): RecCtor | null {
   if (typeof window === "undefined") return null;
@@ -50,6 +74,10 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
   const [barging, setBarging] = useState(false);
   const [heard, setHeard] = useState("");
   const [problem, setProblem] = useState("");
+  // 듣는 동안의 단계(마이크 켜는 중 → 마이크 켜짐 → 소리 들림 → 말소리 들림)와 알아듣는 중인 말 — 어디서 막히는지 보이게
+  const [micStep, setMicStep] = useState("");
+  const [interim, setInterim] = useState("");
+  const [speaking, setSpeaking] = useState(false); // 도우미가 지금 소리 내어 읽는 중
   const [confirm, setConfirm] = useState<Target | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
 
@@ -79,7 +107,11 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
 
   // 읽어 주기를 끄면 읽던 것도 멈춘다
   useEffect(() => {
-    if (!speakOn && typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (!speakOn && typeof window !== "undefined" && "speechSynthesis" in window) {
+      speakIdRef.current++;
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
   }, [speakOn]);
 
   function push(from: Msg["from"], text: string, result?: Result) {
@@ -144,11 +176,13 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
     partsRef.current = parts.map((p, i) => `${p} ${spoken[i]}`);
     partIdxRef.current = 0;
     if (!speakOnRef.current || !("speechSynthesis" in window)) {
+      setSpeaking(false);
       then?.();
       return;
     }
     const synth = window.speechSynthesis;
     synth.cancel();
+    setSpeaking(true);
     spoken.forEach((p, i) => {
       const u = new SpeechSynthesisUtterance(p);
       u.lang = voiceRef.current?.lang ?? "ko-KR";
@@ -157,9 +191,11 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
       u.onstart = () => {
         partIdxRef.current = i;
       };
-      if (i === spoken.length - 1 && then) {
+      if (i === spoken.length - 1) {
         u.onend = () => {
-          if (speakIdRef.current === myId) then();
+          if (speakIdRef.current !== myId) return; // 그사이 멈췄거나 새로 읽기 시작했다
+          setSpeaking(false);
+          then?.();
         };
       }
       synth.speak(u);
@@ -199,6 +235,7 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
       }
       stopBarge();
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      setSpeaking(false);
       speakIdRef.current++;
       handle(mine, true);
     };
@@ -235,26 +272,55 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
     const rec = new Ctor();
     rec.lang = "ko-KR";
     rec.continuous = false;
-    rec.interimResults = false;
+    rec.interimResults = true; // 알아듣는 중인 말을 바로 보여 준다(끝난 말만 처리한다)
     rec.maxAlternatives = 3;
-    rec.onresult = (e) => {
-      const alts = Array.from(e.results[0] ?? []).map((a) => a.transcript.trim()).filter(Boolean);
-      if (alts.length > 0) handle(alts, true);
+    let gotFinal = false;
+    let gotError = false;
+    let heardSound = false;
+    rec.onaudiostart = () => setMicStep("마이크 켜짐 — 말씀해 주세요");
+    rec.onsoundstart = () => {
+      heardSound = true;
+      setMicStep("소리가 들려요");
     };
-    rec.onerror = (e) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        setProblem("마이크 권한이 꺼져 있습니다 — 주소창 왼쪽 자물쇠에서 마이크를 허용해 주세요. 글자로도 물을 수 있습니다.");
-      } else if (e.error === "no-speech") {
-        setProblem("말소리를 듣지 못했습니다 — 단추를 다시 누르고 말씀해 주세요.");
-      } else if (e.error !== "aborted") {
-        setProblem("음성 인식이 멈췄습니다 — 다시 눌러 주세요.");
+    rec.onspeechstart = () => setMicStep("말소리를 알아듣는 중…");
+    rec.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        const alts = Array.from(r).map((a) => a.transcript.trim()).filter(Boolean);
+        if (r.isFinal) {
+          gotFinal = true;
+          setInterim("");
+          if (alts.length > 0) handle(alts, true);
+        } else if (alts[0]) {
+          setInterim(alts[0]);
+        }
       }
     };
-    rec.onend = () => setListening(false);
+    rec.onerror = (e) => {
+      gotError = true; // 멈추기(aborted)도 여기로 온다 → 끝날 때 '소리 없음' 안내를 띄우지 않는다
+      if (recRef.current === rec) setProblem(micErrorText(e.error));
+    };
+    rec.onend = () => {
+      if (recRef.current !== rec) return; // 새로 켠 듣기가 있으면 옛 듣기의 끝은 무시한다
+      setListening(false);
+      setMicStep("");
+      setInterim("");
+      // 오류도 결과도 없이 끝났으면 — 소리는 들어왔는데 말로 못 바꾼 것인지, 소리 자체가 안 들어온 것인지 알려 준다
+      if (!gotFinal && !gotError) {
+        setProblem(
+          heardSound
+            ? "소리는 들렸는데 말로 알아듣지 못했습니다 — 마이크에 조금 더 가까이, 또렷하게 다시 말씀해 주세요."
+            : "마이크로 소리가 들어오지 않았습니다 — Windows 소리 설정의 입력 장치와 Chrome 사이트 설정의 마이크 장치를 확인해 주세요.",
+        );
+      }
+    };
     recRef.current = rec;
     setProblem("");
+    setInterim("");
+    setMicStep("마이크를 켜는 중…");
     setListening(true);
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeaking(false);
     speakIdRef.current++;
     try {
       rec.start();
@@ -266,8 +332,15 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
   function stopAll() {
     stopBarge();
     setListening(false);
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
+  }
+
+  /** 읽기만 멈춘다(확인 질문은 남겨 두어 네 · 아니요 단추로 이어 갈 수 있다). 읽은 뒤 마이크를 다시 켜는 일도 하지 않는다 */
+  function stopSpeaking() {
     speakIdRef.current++;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    setSpeaking(false);
+    if (bargeRef.current) stopBarge(); // 목록 읽는 중 끼어들기 듣기도 함께 끈다
   }
 
   // 확인 질문을 읽은 뒤에는 대답(네 · 아니요)을 듣기 위해 마이크를 다시 켠다(음성으로 물었을 때만)
@@ -371,8 +444,8 @@ export function useAssistant(buyers: VoiceBuyer[], opts: { speakOn?: boolean } =
   }
 
   return {
-    canListen, canSpeak, listening, barging, heard, problem, confirm, messages,
-    listen, stopAll, send, answer, note,
+    canListen, canSpeak, listening, barging, heard, problem, confirm, messages, micStep, interim, speaking,
+    listen, stopAll, stopSpeaking, send, answer, note,
     voices, voiceName, setVoiceName, rate, setRate,
   };
 }

@@ -82,7 +82,7 @@ export default function ChatPopup() {
     setText("");
   }
 
-  const mood = a.listening || a.barging ? "listening" : "idle";
+  const mood = a.listening ? "listening" : a.speaking ? "talking" : a.barging ? "listening" : "idle";
 
   return (
     <>
@@ -106,7 +106,7 @@ export default function ChatPopup() {
                 도우미 로봇
               </h2>
               <p className="text-xs opacity-90" role="status">
-                {a.listening ? "듣고 있어요…" : a.barging ? "읽는 중 — 업체 이름을 말하면 바로 찾아요" : "나라 · 바이어를 물어보세요"}
+                {a.listening ? a.micStep || "듣고 있어요…" : a.barging ? "읽는 중 — 업체 이름을 말하면 바로 찾아요" : "나라 · 바이어를 물어보세요"}
               </p>
             </div>
             <button
@@ -218,8 +218,31 @@ export default function ChatPopup() {
                 </button>
               </div>
             ) : null}
+            {a.listening ? (
+              <div className="flex justify-end" aria-live="polite">
+                <p className="max-w-[80%] rounded-2xl rounded-br-sm border border-dashed border-accent bg-bg px-3 py-2 text-sm text-muted">
+                  {a.interim || a.micStep || "듣고 있어요…"}
+                </p>
+              </div>
+            ) : null}
             {a.problem ? <Notice tone="warn" title={a.problem} /> : null}
           </div>
+
+          {/* 읽는 중일 때만: 읽기 멈추기 */}
+          {a.speaking ? (
+            <div className="border-t border-line bg-bg px-2 pt-2">
+              <button
+                type="button"
+                onClick={a.stopSpeaking}
+                className="flex min-h-11 w-full items-center justify-center gap-2 rounded-full border-2 border-warn bg-bg font-semibold text-warn hover:bg-surface"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="2" y="2" width="12" height="12" rx="2" fill="currentColor" />
+                </svg>
+                읽기 멈추기
+              </button>
+            </div>
+          ) : null}
 
           {/* 입력 */}
           {a.canListen === false ? (
