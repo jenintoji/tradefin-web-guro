@@ -13,6 +13,14 @@ export async function getReviews(buyerId: string, take = 20) {
   });
 }
 
+/** 바이어마다 가장 최근 확인 기록 1건(음성 쪽에서 쓴다) */
+export async function getLatestReviewPerBuyer() {
+  return db().review.findMany({
+    distinct: ["buyerId"],
+    orderBy: [{ buyerId: "asc" }, ...NEWEST_FIRST],
+  });
+}
+
 export async function getRecentReviews(take = 5) {
   return db().review.findMany({
     orderBy: NEWEST_FIRST,

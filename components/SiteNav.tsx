@@ -1,4 +1,5 @@
 import Link from "next/link";
+import NavLink from "@/components/NavLink";
 
 // 위쪽 메뉴. 쪽을 더하면 여기에 한 줄을 더한다(예: { href: "/buyers", label: "바이어" }).
 export const NAV_ITEMS: { href: string; label: string }[] = [
@@ -19,12 +20,7 @@ export default function SiteNav() {
         <ul className="flex flex-wrap items-center gap-x-1">
           {NAV_ITEMS.map((item) => (
             <li key={item.href}>
-              <Link
-                href={item.href}
-                className="flex min-h-11 items-center rounded-md px-3 text-sm text-muted hover:bg-surface hover:text-ink"
-              >
-                {item.label}
-              </Link>
+              <NavLink href={item.href} label={item.label} />
             </li>
           ))}
         </ul>
