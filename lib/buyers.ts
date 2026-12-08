@@ -1,7 +1,7 @@
-import raw from "@/data/buyers.json";
+import { db } from "@/lib/db";
 
-// 바이어 데이터 읽기 — 지금은 data/buyers.json(가상 합성 데이터)을 돌려준다.
-// 5일차에 DB로 바꿀 때 아래 두 함수의 속만 바뀐다(그래서 async로 둔다).
+// 바이어 데이터 읽기 — Supabase DB의 Buyer 표(가상 합성 데이터)를 돌려준다.
+// 서버 코드(서버 컴포넌트 · 서버 액션)에서만 부른다.
 
 export type Grade = "S" | "A" | "B" | "C";
 
@@ -28,13 +28,13 @@ export type Buyer = {
   signals: string[];
 };
 
-const BUYERS = raw as Buyer[];
-
+// DB의 grade 칸은 글자(String)라서 Grade 형으로 맞춰 돌려준다(값은 그대로).
 export async function getBuyers(): Promise<Buyer[]> {
-  return BUYERS;
+  const rows = await db().buyer.findMany({ orderBy: { id: "asc" } });
+  return rows as Buyer[];
 }
 
 export async function getBuyer(id: string): Promise<Buyer | null> {
-  const key = id.trim().toUpperCase();
-  return BUYERS.find((b) => b.id === key) ?? null;
+  const row = await db().buyer.findUnique({ where: { id: id.trim().toUpperCase() } });
+  return row as Buyer | null;
 }
